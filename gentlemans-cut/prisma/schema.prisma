@@ -1,0 +1,55 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Barber {
+  id          String    @id @default(cuid())
+  name        String
+  specialty   String
+  experience  String
+  bio         String
+  instagram   String
+  personality String
+  bookings    Booking[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("barbers")
+}
+
+model Booking {
+  id            String   @id @default(cuid())
+  customerName  String
+  phoneNumber   String
+  email         String?
+  barberId      String
+  barber        Barber   @relation(fields: [barberId], references: [id])
+  serviceType   String
+  startTime     DateTime
+  endTime       DateTime
+  status        String   @default("confirmed")
+  paymentId     String?
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([barberId, startTime])
+  @@index([startTime])
+  @@map("bookings")
+}
+
+model ChatSession {
+  id             String   @id @default(cuid())
+  sessionId      String   @unique
+  messages       Json
+  currentBooking Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("chat_sessions")
+}
