@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { bookingService } from '@/lib/services/bookingService';
+import { BookingTooSoonError, SlotNotAvailableError, PaymentFailedError } from '@/lib/errors/BookingErrors';
+import { ServiceTypeSchema } from '@/lib/validation/schemas';
 import { z } from 'zod';
 
 const createBookingSchema = z.object({
   customerName: z.string().min(2),
   phoneNumber: z.string().regex(/^\+?[\d\s-()]+$/),
-  email: z.string().email().optional(),
+  email: z.email().optional(),
   barberId: z.string(),
-  serviceType: z.enum(['basic_cut', 'beard_trim', 'wash', 'skincare']),
-  startTime: z.string().datetime(),
+  serviceType: ServiceTypeSchema,
+  startTime: z.iso.datetime(),
   cardNumber: z.string().regex(/^\d{16}$/),
 });
 
@@ -27,6 +29,38 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    if (error instanceof BookingTooSoonError) {
+      return NextResponse.json(
+        { 
+          error: error.message,
+          earliestTime: error.earliestTime.toISOString()
+        },
+        { status: 400 }
+      );
+    }
+
+    if (error instanceof SlotNotAvailableError) {
+      return NextResponse.json(
+        { 
+          error: error.message,
+          requestedTime: error.requestedTime.toISOString(),
+          barberId: error.barberId
+        },
+        { status: 409 }
+      );
+    }
+
+    if (error instanceof PaymentFailedError) {
+      return NextResponse.json(
+        { 
+          error: error.message,
+          reason: error.reason
+        },
+        { status: 402 }
+      );
+    }
+
     return NextResponse.json(
       { error: 'Failed to create booking' },
       { status: 500 }

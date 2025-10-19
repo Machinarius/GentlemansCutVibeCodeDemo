@@ -7,6 +7,20 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum ServiceType {
+  BASIC_CUT
+  BEARD_TRIM
+  WASH
+  SKINCARE
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+}
+
 model Barber {
   id          String    @id @default(cuid())
   name        String
@@ -23,20 +37,20 @@ model Barber {
 }
 
 model Booking {
-  id            String   @id @default(cuid())
+  id            String        @id @default(cuid())
   customerName  String
   phoneNumber   String
   email         String?
   barberId      String
-  barber        Barber   @relation(fields: [barberId], references: [id])
-  serviceType   String
+  barber        Barber        @relation(fields: [barberId], references: [id])
+  serviceType   ServiceType
   startTime     DateTime
   endTime       DateTime
-  status        String   @default("confirmed")
+  status        BookingStatus @default(CONFIRMED)
   paymentId     String?
   notes         String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
   @@index([barberId, startTime])
   @@index([startTime])

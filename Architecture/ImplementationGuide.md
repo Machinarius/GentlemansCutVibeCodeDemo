@@ -1,7 +1,12 @@
 # Implementation Guide - Conversational AI Barbershop Booking System
 
+**Last Updated:** 2025-10-19  
+**Revision:** 2.0 (Updated based on human-guided architectural improvements)
+
 ## Overview
 This guide provides comprehensive technical instructions for implementing "The Gentleman's Cut" barbershop booking system using Next.js, React, and TypeScript. The system features an AI-powered conversational interface with Reginald "Reggie" Trimsworth as the booking agent.
+
+**Note:** This guide has been updated to incorporate improved patterns for type safety, error handling, and domain modeling based on production learnings.
 
 ---
 
@@ -71,6 +76,11 @@ This guide provides comprehensive technical instructions for implementing "The G
 │   │   ├── repositories/
 │   │   │   ├── bookingRepository.ts      # Booking data access
 │   │   │   └── barberRepository.ts       # Barber data access
+│   │   ├── errors/                       # ← NEW: Domain error classes
+│   │   │   ├── BookingErrors.ts          # Booking domain errors
+│   │   │   └── index.ts                  # Error exports
+│   │   ├── validation/                   # ← NEW: Validation schemas
+│   │   │   └── schemas.ts                # Zod schemas for Prisma enums
 │   │   ├── ai/
 │   │   │   ├── openaiClient.ts           # OpenAI API wrapper
 │   │   │   └── reggiePersona.ts          # Reggie's system prompt
@@ -107,6 +117,8 @@ This guide provides comprehensive technical instructions for implementing "The G
 
 ### Prisma Schema (`prisma/schema.prisma`)
 
+**Updated:** Uses proper Prisma enums for type safety and database constraints.
+
 ```prisma
 generator client {
   provider = "prisma-client-js"
@@ -115,6 +127,21 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+}
+
+// Domain enums - single source of truth
+enum ServiceType {
+  BASIC_CUT
+  BEARD_TRIM
+  WASH
+  SKINCARE
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
 }
 
 model Barber {
@@ -133,20 +160,20 @@ model Barber {
 }
 
 model Booking {
-  id            String   @id @default(cuid())
+  id            String        @id @default(cuid())
   customerName  String
   phoneNumber   String
   email         String?
   barberId      String
-  barber        Barber   @relation(fields: [barberId], references: [id])
-  serviceType   String   // 'basic_cut' | 'beard_trim' | 'wash' | 'skincare'
+  barber        Barber        @relation(fields: [barberId], references: [id])
+  serviceType   ServiceType   // Enum instead of String
   startTime     DateTime
   endTime       DateTime
-  status        String   @default("confirmed") // 'confirmed' | 'cancelled' | 'completed'
-  paymentId     String?  // Reference to payment transaction
+  status        BookingStatus @default(CONFIRMED)  // Enum instead of String
+  paymentId     String?
   notes         String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
   @@index([barberId, startTime])
   @@index([startTime])
@@ -169,9 +196,74 @@ model ChatSession {
 
 ## Core Implementation Details
 
-### 1. Routes Layer (API Endpoints)
+### 0. Domain Errors (NEW)
 
-**Purpose**: Handle HTTP requests, validate input, delegate to services
+**Purpose**: Type-safe, context-rich business error handling
+
+All business logic errors should extend `Error` with specific domain error classes. This enables:
+- Type-safe error handling with `instanceof`
+- Rich error context for better UX
+- Appropriate HTTP status code mapping
+
+**Example: `lib/errors/BookingErrors.ts`**
+```typescript
+export class BookingTooSoonError extends Error {
+  constructor(public earliestTime: Date) {
+    super('Booking must be at least 2 hours in advance');
+    this.name = 'BookingTooSoonError';
+  }
+}
+
+export class SlotNotAvailableError extends Error {
+  constructor(public requestedTime: Date, public barberId: string) {
+    super('Requested time slot is not available');
+    this.name = 'SlotNotAvailableError';
+  }
+}
+
+export class PaymentFailedError extends Error {
+  constructor(public reason?: string) {
+    super('Payment processing failed');
+    this.name = 'PaymentFailedError';
+  }
+}
+```
+
+**Pattern**: Each domain error:
+1. Extends `Error`
+2. Sets a descriptive `name` property
+3. Accepts context as constructor parameters (typed as `public`)
+4. Has a user-friendly message
+
+---
+
+### 1. Validation Layer (NEW)
+
+**Purpose**: Bridge Prisma enums to Zod validation
+
+**File: `lib/validation/schemas.ts`**
+```typescript
+import { ServiceType, BookingStatus } from '@prisma/client';
+import { z } from 'zod';
+
+// Export Zod schemas for use in API routes
+export const ServiceTypeSchema = z.enum(ServiceType);
+export const BookingStatusSchema = z.enum(BookingStatus);
+
+// Re-export types for convenience
+export { ServiceType, BookingStatus };
+```
+
+**Note**: Use Zod v4+ APIs:
+- `z.enum(PrismaEnum)` instead of deprecated `z.nativeEnum()`
+- `z.email()` instead of deprecated `z.string().email()`
+- `z.iso.datetime()` instead of deprecated `z.string().datetime()`
+
+---
+
+### 2. Routes Layer (API Endpoints)
+
+**Purpose**: Handle HTTP requests, validate input, delegate to services, map domain errors to HTTP responses
 
 #### `/api/chat/route.ts`
 ```typescript
@@ -211,15 +303,17 @@ export async function POST(request: NextRequest) {
 ```typescript
 import { NextRequest, NextResponse } from 'next/server';
 import { bookingService } from '@/lib/services/bookingService';
+import { ServiceTypeSchema } from '@/lib/validation/schemas';
+import { BookingTooSoonError, SlotNotAvailableError, PaymentFailedError } from '@/lib/errors/BookingErrors';
 import { z } from 'zod';
 
 const createBookingSchema = z.object({
   customerName: z.string().min(2),
   phoneNumber: z.string().regex(/^\+?[\d\s-()]+$/),
-  email: z.string().email().optional(),
+  email: z.email().optional(),                    // ← Modern Zod v4 API
   barberId: z.string(),
-  serviceType: z.enum(['basic_cut', 'beard_trim', 'wash', 'skincare']),
-  startTime: z.string().datetime(),
+  serviceType: ServiceTypeSchema,                 // ← Use Prisma enum
+  startTime: z.iso.datetime(),                    // ← Modern Zod v4 API
   cardNumber: z.string().regex(/^\d{16}$/),
 });
 
@@ -232,12 +326,47 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(booking, { status: 201 });
   } catch (error) {
+    // Handle validation errors
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { error: 'Invalid booking data', details: error.errors },
         { status: 400 }
       );
     }
+    
+    // Handle domain-specific business errors
+    if (error instanceof BookingTooSoonError) {
+      return NextResponse.json(
+        { 
+          error: error.message,
+          earliestTime: error.earliestTime.toISOString()
+        },
+        { status: 400 }
+      );
+    }
+
+    if (error instanceof SlotNotAvailableError) {
+      return NextResponse.json(
+        { 
+          error: error.message,
+          requestedTime: error.requestedTime.toISOString(),
+          barberId: error.barberId
+        },
+        { status: 409 }  // Conflict
+      );
+    }
+
+    if (error instanceof PaymentFailedError) {
+      return NextResponse.json(
+        { 
+          error: error.message,
+          reason: error.reason
+        },
+        { status: 402 }  // Payment Required
+      );
+    }
+    
+    // Generic server error
     return NextResponse.json(
       { error: 'Failed to create booking' },
       { status: 500 }

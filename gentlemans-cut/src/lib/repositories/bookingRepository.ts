@@ -1,17 +1,22 @@
 import { prisma } from '../db/prisma';
+import { ServiceType, BookingStatus } from '@prisma/client';
+
+export type BookingCreateData = {
+  customerName: string;
+  phoneNumber: string;
+  email?: string;
+  barberId: string;
+  serviceType: ServiceType;
+  startTime: Date;
+  endTime: Date;
+  paymentId?: string;
+  status: BookingStatus;
+};
+
+export type BookingUpdateData = Partial<BookingCreateData>;
 
 export const bookingRepository = {
-  async create(data: {
-    customerName: string;
-    phoneNumber: string;
-    email?: string;
-    barberId: string;
-    serviceType: string;
-    startTime: Date;
-    endTime: Date;
-    paymentId?: string;
-    status: string;
-  }) {
+  async create(data: BookingCreateData) {
     return prisma.booking.create({
       data,
       include: {
@@ -33,7 +38,7 @@ export const bookingRepository = {
     startDate?: Date;
     endDate?: Date;
     barberId?: string;
-    status?: string;
+    status?: BookingStatus;
   }) {
     return prisma.booking.findMany({
       where: {
@@ -61,7 +66,7 @@ export const bookingRepository = {
     return prisma.booking.findMany({
       where: {
         barberId: params.barberId,
-        status: 'confirmed',
+        status: BookingStatus.CONFIRMED,
         OR: [
           {
             AND: [
@@ -86,7 +91,7 @@ export const bookingRepository = {
     });
   },
 
-  async update(id: string, data: Partial<any>) {
+  async update(id: string, data: BookingUpdateData) {
     return prisma.booking.update({
       where: { id },
       data,
